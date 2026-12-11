@@ -14,5 +14,6 @@
   "author": {
     "name": "cherniavsky94w"
   },
-  "repository": "https://github.com/cherniavsky94w/cross-model-plan-review"
+  "repository": "https://github.com/cherniavsky94w/cross-model-plan-review",
+  "license": "MIT"
 }

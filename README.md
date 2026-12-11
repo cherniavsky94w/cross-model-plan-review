@@ -104,3 +104,7 @@ tests/xreview.test.sh              # tests with stub CLIs: bash tests/xreview.te
 ```
 
 The workflow borrows from [superpowers](https://github.com/obra/superpowers): writing-plans for task right-sizing and the no-placeholder rule, requesting-code-review for severity calibration and read-only review, receiving-code-review for checking feedback before applying it, and verification-before-completion.
+
+## License
+
+[MIT](LICENSE)
