@@ -1,5 +1,5 @@
 {
-  "name": "cross-model-review",
+  "name": "cross-model-plan-review",
   "description": "Plan mode, phased execution, and plan + code review by a flagship model from a different provider (GPT/Codex, Gemini, Claude) as an independent read-only subagent.",
   "version": "0.1.0",
   "keywords": [
@@ -12,6 +12,7 @@
     "subagent"
   ],
   "author": {
-    "name": "onereach"
-  }
+    "name": "cherniavsky94w"
+  },
+  "repository": "https://github.com/cherniavsky94w/cross-model-plan-review"
 }

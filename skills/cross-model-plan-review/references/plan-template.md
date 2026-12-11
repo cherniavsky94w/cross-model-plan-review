@@ -3,6 +3,9 @@
 **Goal:** <one sentence>
 **Reviewer:** <model chosen in Phase 0>
 
+## Original request
+<the user's request, verbatim, plus later clarifications; reviewers check against this>
+
 ## Scope
 - In: <...>
 - Out: <... explicitly not doing>

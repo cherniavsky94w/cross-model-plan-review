@@ -1,0 +1,10 @@
+# Gemini CLI policy for read-only reviewers (passed with --policy by xreview.sh).
+[[rule]]
+toolName = [
+  "write_file", "replace", "edit", "run_shell_command", "save_memory",
+  "write_todos", "invoke_agent", "enter_plan_mode", "exit_plan_mode",
+  "activate_skill", "take_snapshot", "web_fetch", "google_web_search",
+  "tracker_add_dependency", "tracker_create_task", "tracker_update_task",
+]
+decision = "deny"
+priority = 900

@@ -3,7 +3,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-XR="$ROOT/skills/cross-model-review/scripts/xreview.sh"
+XR="$ROOT/skills/cross-model-plan-review/scripts/xreview.sh"
 pass=0 fail=0
 TMPDIRS=()
 trap 'rm -rf "${TMPDIRS[@]}"' EXIT
@@ -16,6 +16,7 @@ check() {
 # Stub CLI env knobs:
 #   STUB_MUTATE=<file>     append to <file> (relative to cwd) during the review
 #   STUB_FAIL=<cli>        that CLI exits 1 without output
+#   STUB_SLEEP=<sec>       ignore TERM, spawn a child that sleeps <sec>, wait for it
 setup() {
   T="$(mktemp -d)"; TMPDIRS+=("$T")
   BIN="$T/bin"; mkdir -p "$BIN"
@@ -29,11 +30,15 @@ printf '%s\n' "$line" >> "$CALLS"
 [[ "$name" == gemini ]] && cat > "$CALLS.gemini.stdin"
 [[ -n "${STUB_MUTATE:-}" ]] && echo x >> "$STUB_MUTATE"
 [[ "${STUB_FAIL:-}" == "$name" ]] && exit 1
+if [[ -n "${STUB_SLEEP:-}" ]]; then
+  trap '' TERM
+  sleep "$STUB_SLEEP" & echo $! > "$CALLS.child"; wait
+fi
 out="" prev=""
 for a in "$@"; do [[ "$prev" == "-o" && "$name" == codex ]] && out="$a"; prev="$a"; done
 model="" prev=""
 for a in "$@"; do [[ "$prev" == "--model" ]] && model="$a"; prev="$a"; done
-msg="## Verdict APPROVE from $name $model"
+msg="$(printf '## Verdict APPROVE from %s %s\n{"verdict": "APPROVE", "blockers": 0}' "$name" "$model")"
 if [[ -n "$out" ]]; then echo "$msg" > "$out"; else echo "$msg"; fi
 EOF
     chmod +x "$BIN/$cli"
@@ -41,7 +46,7 @@ EOF
   REPO="$T/repo"; mkdir -p "$REPO"; cd "$REPO" || exit 1
   git init -q && git config user.email t@t && git config user.name t
   echo a > a.txt && git add . && git commit -qm init
-  D="cross-model-review/demo"; mkdir -p "$D"; echo "# plan" > "$D/plan.md"
+  D="cross-model-plan-review/demo"; mkdir -p "$D"; echo "# plan" > "$D/plan.md"
 }
 
 only() { # keep only the given stub CLIs on PATH
@@ -63,7 +68,7 @@ check "anthropic self picks codex" grep -q '^codex \[exec\] \[-s\] \[read-only\]
 check "plan-audit.md written with header" grep -q 'reviewer: codex' "$D/plan-audit.md"
 check "plan-audit.md has reviewer output" grep -q 'APPROVE from codex' "$D/plan-audit.md"
 check "base.sha recorded" test "$(cat "$D/base.sha")" = "$(git rev-parse HEAD)"
-check "workspace excluded from git" grep -qxF '/cross-model-review/' .git/info/exclude
+check "workspace excluded from git" grep -qxF '/cross-model-plan-review/' .git/info/exclude
 check "workspace not in git status" test -z "$(git status --porcelain)"
 check "claude not called" bash -c "! grep -q '^claude' '$CALLS'"
 
@@ -151,7 +156,7 @@ check "prompt placeholders filled" bash -c "! grep -q '{{' '$D/code-prompt.md' &
 
 # 12. workspace folder follows the skill folder name
 setup
-cp -R "$ROOT/skills/cross-model-review" "$T/my-review"
+cp -R "$ROOT/skills/cross-model-plan-review" "$T/my-review"
 mkdir -p my-review/demo && echo "# plan" > my-review/demo/plan.md
 PATH="$BIN:/usr/bin:/bin" "$T/my-review/scripts/xreview.sh" --mode plan --slug demo --self anthropic >/dev/null 2>&1
 check "renamed skill uses its own folder" test -s my-review/demo/plan-audit.md
@@ -167,8 +172,8 @@ check "bad timeout rejected" test "$rc" -eq 1
 xr --mode plan --slug demo --self anthropic --all --reviewer codex >/dev/null 2>&1; rc=$?
 check "--all with --reviewer rejected" test "$rc" -eq 1
 setup
-rm -rf cross-model-review && mkdir -p "$T/elsewhere/demo" && echo "# p" > "$T/elsewhere/demo/plan.md"
-ln -s "$T/elsewhere" cross-model-review
+rm -rf cross-model-plan-review && mkdir -p "$T/elsewhere/demo" && echo "# p" > "$T/elsewhere/demo/plan.md"
+ln -s "$T/elsewhere" cross-model-plan-review
 xr --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
 check "symlinked workspace rejected" test "$rc" -eq 1
 
@@ -209,6 +214,80 @@ setup
 STUB_FAIL=gemini xr --mode plan --slug demo --self anthropic --all >"$T/out" 2>&1; rc=$?
 check "partial --all failure exits 3" test "$rc" -eq 3
 check "successful --all review kept" test -s "$D/plan-audit.openai.md"
+
+# 17. codex and gemini run isolated from user config, MCP, extensions
+setup
+xr --mode plan --slug demo --self anthropic --all >/dev/null 2>&1
+check "codex ignores user config and rules" grep -q '^codex.*\[--ignore-user-config\] \[--ignore-rules\]' "$CALLS"
+check "gemini uses read-only policy" grep -q '^gemini.*\[--policy\] \[[^]]*gemini-readonly-policy.toml\]' "$CALLS"
+check "gemini without extensions and MCP" grep -q '\[--extensions\] \[none\] \[--allowed-mcp-server-names\] \[__none__\]' "$CALLS"
+
+# 18. roles: --all gives critic + skeptic, single gets full
+check "--all first reviewer is critic" grep -q 'role: critic' "$D/plan-audit.openai.md"
+check "--all second reviewer is skeptic" grep -q 'role: skeptic' "$D/plan-audit.google.md"
+check "skeptic prompt has skeptic role" grep -q 'Your role: SKEPTIC' "$D/plan-prompt.skeptic.md"
+check "full prompt has full role" grep -q 'Your role: complete reviewer' "$D/plan-prompt.md"
+check "no unfilled placeholders" bash -c "! grep -q '{{' '$D'/plan-prompt*.md"
+
+# 19. conventions files are passed to the reviewer
+setup
+echo rules > AGENTS.md && mkdir -p .cursor/rules && echo r > .cursor/rules/style.mdc && git add -A && git commit -qm conv
+xr --mode plan --slug demo --prepare-only >/dev/null 2>&1
+check "AGENTS.md listed in prompt" grep -q "$REPO/AGENTS.md" "$D/plan-prompt.md"
+check ".cursor/rules listed in prompt" grep -q "$REPO/.cursor/rules/style.mdc" "$D/plan-prompt.md"
+setup
+xr --mode plan --slug demo --prepare-only >/dev/null 2>&1
+check "no conventions -> 'none found'" grep -q 'none found' "$D/plan-prompt.md"
+
+# 20. JSON summary printed on stdout
+setup
+xr --mode plan --slug demo --self anthropic >"$T/out" 2>/dev/null
+check "stdout has file + json summary" grep -q 'plan-audit.md {"verdict": "APPROVE", "blockers": 0}' "$T/out"
+
+# 21. stale outputs from earlier runs are removed
+setup
+echo old > "$D/plan-audit.google.md"
+xr --mode plan --slug demo --self anthropic >/dev/null 2>&1
+check "stale per-provider review removed" test ! -e "$D/plan-audit.google.md"
+
+# 22. a symlinked artifact is replaced, never followed
+setup
+echo precious > "$T/outside.txt"
+echo z > z.txt
+ln -s "$T/outside.txt" "$D/diff.patch"
+xr --mode code --slug demo --self anthropic >/dev/null 2>&1
+check "symlink target untouched" grep -qx precious "$T/outside.txt"
+check "diff.patch is a regular file now" bash -c "[[ -f '$D/diff.patch' && ! -L '$D/diff.patch' ]]"
+
+# 23. unknown / wrong-provider Cursor model rejected
+setup; only cursor-agent
+XR_CURSOR_MODEL_OPENAI=mystery-model xr --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
+check "unknown cursor model rejected" test "$rc" -eq 1
+XR_CURSOR_MODEL_GOOGLE=gpt-6.2-sol-high xr --mode plan --slug demo --self anthropic --all >/dev/null 2>&1; rc=$?
+check "wrong-provider cursor model rejected" test "$rc" -eq 1
+
+# 24. local git config edits are detected
+setup
+STUB_MUTATE=.git/config xr --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
+check ".git/config edit exits 4" test "$rc" -eq 4
+
+# 25. timeout kills a reviewer that ignores TERM, including its children
+setup
+start=$SECONDS
+STUB_SLEEP=60 XR_TIMEOUT=1 XR_KILL_GRACE=1 xr --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
+check "timed-out reviewer exits 3" test "$rc" -eq 3
+check "timeout enforced quickly" test $((SECONDS - start)) -lt 15
+check "timed-out reviewer child killed" bash -c "! kill -0 \$(cat '$CALLS.child') 2>/dev/null"
+
+# 26. interrupting xreview.sh kills reviewer process groups
+setup
+STUB_SLEEP=60 XR_KILL_GRACE=1 PATH="$BIN:/usr/bin:/bin" "$XR" --mode plan --slug demo --self anthropic >/dev/null 2>&1 &
+xpid=$!
+for _ in $(seq 50); do [[ -s "$CALLS.child" ]] && break; sleep 0.1; done
+kill -TERM "$xpid"; wait "$xpid"; rc=$?
+sleep 0.5
+check "interrupted run exits 130" test "$rc" -eq 130
+check "reviewer child killed on interrupt" bash -c "! kill -0 \$(cat '$CALLS.child') 2>/dev/null"
 
 echo; echo "passed: $pass, failed: $fail"
 (( fail == 0 ))

@@ -1,13 +1,13 @@
 ---
-name: cross-model-review
-description: Use for non-trivial features, refactors, migrations or bug fixes where a second opinion pays off. Runs the task in plan mode, splits it into phases, implements phase by phase, and gets the plan and the final diff reviewed by a flagship model from a different provider (Claude, GPT/Codex, Gemini) running as an independent read-only subagent. Works in Cursor, Claude Code and Codex.
+name: cross-model-plan-review
+description: Use when starting non-trivial features, refactors, migrations or bug fixes that need a multi-model second opinion. Runs plan mode, builds phase by phase, and has a flagship model from another provider (Claude, GPT/Codex, Gemini) do a read-only cross-model plan audit and code review of the final diff. Works in Cursor, Claude Code and Codex.
 ---
 
-# Cross-Model Review: Plan → Audit → Execute in Phases → Review
+# Cross-Model Plan Review: Plan → Audit → Execute in Phases → Review
 
 One model plans and writes code; a flagship model from **another provider**, with a fresh context, audits the plan and reviews the diff. Different providers have different blind spots. That's why the reviewer comes from another provider.
 
-**Announce at start:** "Using cross-model-review: plan → cross-model audit → phased execution → cross-model review."
+**Announce at start:** "Using cross-model-plan-review: plan → cross-model audit → phased execution → cross-model review."
 
 ## When to skip
 
@@ -17,16 +17,16 @@ Skip the skill (just do the task) for one-file changes, typos, renames, config b
 
 `SKILL_DIR` below means the directory containing this `SKILL.md`; the scripts live in `$SKILL_DIR/scripts/`.
 
-All artifacts go to `cross-model-review/<slug>/` at the repo root. The folder is named after this skill, and `<slug>` is a short lowercase kebab-case task name. Create it and write `plan.md` there in Phase 1.
+All artifacts go to `cross-model-plan-review/<slug>/` at the repo root. The folder is named after this skill, and `<slug>` is a short lowercase kebab-case task name. Create it and write `plan.md` there in Phase 1.
 
 | File | Written by |
 |---|---|
 | `plan.md` | you (Phase 1) |
 | `plan-audit.md` | reviewer (Phase 2) |
 | `code-review.md` | reviewer (Phase 4) |
-| `base.sha`, `diff.patch`, `<mode>-prompt.md` | `scripts/xreview.sh` |
+| `base.sha`, `diff.patch`, `<mode>-prompt.md` (+ `.critic.md`, `.skeptic.md`) | `scripts/xreview.sh` |
 
-`scripts/xreview.sh` adds `/cross-model-review/` to `.git/info/exclude` on its first run, so none of these get committed. Don't `git add` them before that.
+`scripts/xreview.sh` adds `/cross-model-plan-review/` to `.git/info/exclude` on its first run, so none of these get committed. Don't `git add` them before that.
 
 ## Phase 0: Choose the reviewer
 
@@ -46,6 +46,7 @@ If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission
 1. Check `git status`. If the tree is dirty, ask whether to commit or stash first: the review diff starts from the current `HEAD`, which the script stores as `base.sha` on its first run in Phase 2.
 2. Read the relevant code, tests, and callers. Find the verification commands the repo actually uses (package.json scripts, Makefile, CI config).
 3. Write `plan.md` from `references/plan-template.md`. Key rules:
+   - **Original request**: paste the user's request verbatim, including later clarifications. Reviewers check the plan and the code against it, not just against your plan.
    - **Phases**: each phase is a self-contained deliverable with its own verification. Fold setup/docs into the phase that needs them. Split only where a reviewer could reject one phase and approve its neighbor. Usually 2–5 phases; one phase is fine for a small task.
    - Exact file paths, interfaces between phases, exact verification commands.
    - No placeholders ("handle edge cases", "add tests", "TBD").
@@ -53,10 +54,10 @@ If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission
 
 ## Phase 2: Cross-model plan audit
 
-Run the reviewer (see **Running the reviewer**) in `plan` mode. It returns `BLOCKER` / `SUGGESTION` / `QUESTION` items.
+Run the reviewer (see **Running the reviewer**) in `plan` mode. It returns `BLOCKER` / `SUGGESTION` / `QUESTION` items and a JSON summary.
 
-- Evaluate each item against the code. Don't just accept it: reviewers lack your context and are sometimes wrong. Accept, reject (one-line reason), or ask the user.
-- Fix all accepted BLOCKERs in `plan.md`. Re-audit **only if** a blocker changed the architecture. **Max 2 audit rounds**, then escalate leftovers to the user.
+- Triage every item (see **Triage**). Fix all accepted BLOCKERs in `plan.md`.
+- Re-audit only if a blocker changed the architecture and the early-stop rule doesn't apply. **Max 2 audit rounds**, then escalate.
 - Show the user the final phase list plus a short audit summary (what you accepted and what you rejected). Proceed unless the user asked to approve plans first, or open QUESTIONs need their answer.
 
 ## Phase 3: Execute phase by phase
@@ -76,8 +77,31 @@ If a phase reveals the plan is wrong, stop. Update `plan.md`, note it under Devi
 
 1. Run the full verification suite once more.
 2. Run the reviewer in `code` mode on the whole diff from `base.sha`.
-3. Triage the findings the same way as in Phase 2. Fix every accepted Critical/Important item one at a time and re-run the tests after each. Minor items: fix if cheap, else list them.
-4. Re-review only if fixes were substantial (new logic, not one-liners). **Max 2 review rounds.**
+3. Triage the findings (see **Triage**). Fix every accepted Critical/Important item one at a time and re-run the tests after each. Minor items: fix if cheap, else list them.
+4. Re-review only if fixes were substantial (new logic, not one-liners) and the early-stop rule doesn't apply. **Max 2 review rounds**, then escalate.
+
+## Triage: you are the CTO, and you can disagree
+
+Reviewers lack your context and are sometimes wrong. Read the review as a CTO reading a review from another engineer. For every item, decide `ACCEPT` / `REJECT` / `ASK-USER` with a one-line technical reason, after checking the claim in the code. Don't agree performatively ("great point!"). Don't add complexity just because a reviewer suggested it. Record the decisions in `plan.md` → **Audit log** as `- [ACCEPT|REJECT|ASK-USER] <item> — <reason>`.
+
+**Two reviewers:** merge their findings first.
+- An item both reported is **consensus**: high confidence; reject it only with strong evidence.
+- An item only one reported is **single**: verify it extra carefully before acting.
+- Conflicting advice goes to the user, with both positions.
+
+**Early stop:** read the JSON summary line(s) the script prints (or the JSON block at the end of each review). Skip the next round when every reviewer says `APPROVE`/`READY` with 0 blockers/critical, or when your accepted fixes were one-liners.
+
+**Escalation:** if accepted Critical/BLOCKER items remain after the round limit, or you and a reviewer still disagree on a Critical/BLOCKER item, stop and show the user:
+
+```
+Unresolved after <N> rounds (<reviewer model(s)>):
+- <item>
+  Reviewer: <their argument, 1–2 lines>
+  Author:   <your argument, 1–2 lines>
+  Options:  <fix as suggested | keep as is | alternative>
+```
+
+Use the question tool for the decision when the harness has one.
 
 ## Phase 5: Report
 
@@ -107,12 +131,12 @@ Claude Code subagents run only Claude models, and Codex subagents run only OpenA
    ```bash
    bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --prepare-only   # or --mode code
    ```
-   This records `base.sha`, keeps the workspace out of git, writes the filled-in prompt to `<mode>-prompt.md` and, in code mode, writes `diff.patch`.
+   This records `base.sha`, keeps the workspace out of git, and writes the filled-in prompts. `<mode>-prompt.md` is for one reviewer. `<mode>-prompt.critic.md` and `<mode>-prompt.skeptic.md` are for two reviewers with different roles (`references/roles.md`). In code mode it also writes `diff.patch`.
 2. Record the tree state: `bash "$SKILL_DIR/scripts/xreview.sh" --slug <slug> --tree-state`. It hashes HEAD, the index, the working tree, untracked file contents and the review inputs.
 3. Spawn a subagent (Task tool) whose prompt is the contents of `<mode>-prompt.md`:
    - `model`: the reviewer chosen in Phase 0, at its highest-effort variant.
    - Use a read-only subagent type (e.g. `readonly` / explore). If none is offered, keep the prompt's read-only rules and rely on step 5.
-   - For risky changes, spawn two in parallel, one per other provider.
+   - For risky changes, spawn two in parallel, one per other provider: the first with `<mode>-prompt.critic.md`, the second with `<mode>-prompt.skeptic.md`.
 4. Save each answer verbatim to `plan-audit.md` / `code-review.md` (for two reviewers: `plan-audit.<provider>.md`, e.g. `plan-audit.openai.md`). Make the first line name the model that actually ran, as shown by the subagent, not just the one you requested.
 5. Run `--tree-state` again. If the hash changed, stop, show the user `git status` / `git diff`, and don't continue until they decide.
 
@@ -128,15 +152,15 @@ bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self <your-prov
 
 `--self` is your own provider: Claude → `anthropic`, GPT/Codex → `openai`, Gemini → `google`. The script runs the reviewer read-only and writes the result to `plan-audit.md` / `code-review.md`:
 - Claude gets only the `Read`, `Glob` and `Grep` tools in `--restricted` mode, with no MCP servers and no project settings.
-- Codex runs with `-s read-only`.
-- Gemini runs in headless default mode and gets the plan and diff on stdin, since its file tools skip git-ignored paths.
+- Codex runs with `-s read-only --ignore-user-config --ignore-rules`.
+- Gemini runs in headless default mode, with a deny policy for every write/shell/web tool, no extensions and no MCP servers. It gets the plan and diff on stdin, since its file tools skip git-ignored paths.
 - `cursor-agent` runs with `--mode ask`.
 
-It fails loudly if the reviewer modified the working tree.
+It fails loudly if the reviewer modified the working tree. On stdout it prints one line per review: the file path and its JSON summary (`no-summary` if the reviewer skipped it).
 
 Flags:
 - `--reviewer codex|claude|gemini|cursor` and `--model MODEL` pass the reviewer chosen in Phase 0. The model's provider must differ from `--self`. Without them the script picks the first installed native CLI of another provider, then `cursor-agent`, each with its default flagship.
-- `--all` runs one reviewer per other provider in parallel and writes `plan-audit.<provider>.md` / `code-review.<provider>.md`. Use it for risky changes.
+- `--all` runs one reviewer per other provider in parallel, the first as critic and the second as skeptic. It writes `plan-audit.<provider>.md` / `code-review.<provider>.md`. Use it for risky changes.
 - `--timeout SEC` sets the reviewer timeout.
 
 Exit codes:
@@ -150,7 +174,7 @@ Reviews take minutes. Run the script in the foreground with a long timeout, or i
 
 ### No other-provider reviewer
 
-If no other-provider reviewer is available, **say so explicitly**. Then run `xreview.sh --prepare-only` and give `<mode>-prompt.md` to a fresh-context same-provider subagent. Label the review "same-provider (degraded)". Never silently skip the review.
+If no other-provider reviewer is available, **say so explicitly**. Then follow the Cursor steps (prepare, `--tree-state` before and after) with a fresh-context same-provider subagent. Label the review "same-provider (degraded)". Never silently skip the review.
 
 ## Red flags
 
