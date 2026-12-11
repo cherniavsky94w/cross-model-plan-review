@@ -1,0 +1,14 @@
+{
+  "name": "cross-model-review",
+  "owner": {
+    "name": "onereach"
+  },
+  "description": "Cross-provider plan audit and code review skill for Cursor, Claude Code and Codex.",
+  "plugins": [
+    {
+      "name": "cross-model-review",
+      "source": "./",
+      "description": "Plan \u2192 cross-model audit \u2192 phased execution \u2192 cross-model code review."
+    }
+  ]
+}

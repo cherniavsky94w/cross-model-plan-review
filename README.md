@@ -1,0 +1,88 @@
+# cross-model-review
+
+An agent skill for non-trivial coding tasks. The agent plans the task in plan mode, splits the work into phases, and implements it phase by phase. A flagship model from a **different provider**, running as an independent read-only subagent with a fresh context, audits the plan before coding and reviews the final diff after it. The skill works in **Cursor**, **Claude Code** and **Codex**.
+
+```
+Plan (read-only) → cross-model plan audit → execute phase by phase → cross-model code review → report
+```
+
+Different model families miss different things, so a reviewer from another provider catches more than a second pass by the same model.
+
+## How the reviewer is launched
+
+| Main agent | Reviewer |
+|---|---|
+| Cursor (any model) | Native subagent with an explicit other-provider model. Falls back to the CLI script. |
+| Claude Code (Claude) | `codex exec` (GPT), then `gemini`, then `cursor-agent --model gpt-…` |
+| Codex (GPT) | `claude -p --model opus`, then `gemini`, then `cursor-agent --model claude-…` |
+
+All CLI reviewers run read-only. Claude uses `--permission-mode dontAsk` with a read-only tool allowlist. Codex uses `-s read-only`. Gemini uses `--approval-mode plan`. `cursor-agent` uses `--mode ask`. The script also hashes the working tree before and after the review, and fails with exit code 4 if the reviewer changed anything.
+
+## Install
+
+```bash
+git clone <this repo> ~/src/cross-model-review
+cd ~/src/cross-model-review
+./install.sh                          # symlink into ~/.cursor/skills, ~/.claude/skills, ~/.codex/skills
+./install.sh --only claude,cursor     # pick harnesses
+./install.sh --project ~/code/my-app  # repo-level: .cursor/skills, .claude/skills, .agents/skills
+```
+
+Claude Code can also install it as a plugin:
+
+```
+/plugin marketplace add <this repo URL or local path>
+/plugin install cross-model-review@cross-model-review
+```
+
+You need at least one reviewer CLI from a provider other than your main agent's, installed and logged in:
+
+```bash
+npm i -g @openai/codex && codex login            # GPT reviewer
+npm i -g @anthropic-ai/claude-code && claude      # Claude reviewer (/login)
+npm i -g @google/gemini-cli && gemini             # Gemini reviewer
+curl https://cursor.com/install -fsS | bash && cursor-agent login   # any model via Cursor
+```
+
+## Use
+
+Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-review to add rate limiting to the API". The agent also picks the skill up from its description. Artifacts land in `.tmp/cross-model-review/<slug>/` (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`), which the script keeps out of git through `.git/info/exclude`.
+
+You can also run the reviewer by hand:
+
+```bash
+skills/cross-model-review/scripts/xreview.sh --mode plan --dir .tmp/cross-model-review/my-task --self anthropic
+skills/cross-model-review/scripts/xreview.sh --mode code --dir .tmp/cross-model-review/my-task --self anthropic --all
+```
+
+### Choosing models
+
+Each reviewer defaults to its provider's flagship model at high effort. Override with env vars:
+
+| Variable | Default |
+|---|---|
+| `XR_CLAUDE_MODEL` / `XR_CLAUDE_EFFORT` | `opus` / `high` |
+| `XR_CODEX_MODEL` / `XR_CODEX_EFFORT` | Codex default / `high` |
+| `XR_GEMINI_MODEL` | Gemini CLI default |
+| `XR_CURSOR_MODEL_OPENAI` | `gpt-6.2-sol-high` |
+| `XR_CURSOR_MODEL_ANTHROPIC` | `claude-opus-5-5-high` |
+| `XR_CURSOR_MODEL_GOOGLE` | `gemini-4-neon-high` |
+| `XR_TIMEOUT` | `1200` seconds |
+
+Check valid Cursor slugs with `cursor-agent --list-models`.
+
+## Layout
+
+```
+skills/cross-model-review/
+  SKILL.md                         # the workflow the agent follows
+  references/plan-template.md      # plan.md structure (phases, verify commands)
+  references/plan-audit-prompt.md  # reviewer prompt: BLOCKER / SUGGESTION / QUESTION
+  references/code-review-prompt.md # reviewer prompt: Critical / Important / Minor
+  scripts/xreview.sh               # picks and runs the other-provider reviewer
+install.sh
+.claude-plugin/                    # Claude Code plugin + marketplace manifest
+tests/xreview.test.sh              # tests with stub CLIs: bash tests/xreview.test.sh
+```
+
+The workflow borrows from [superpowers](https://github.com/obra/superpowers): writing-plans for task right-sizing and the no-placeholder rule, requesting-code-review for severity calibration and read-only review, receiving-code-review for checking feedback before applying it, and verification-before-completion.
