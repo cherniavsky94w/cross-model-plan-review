@@ -124,5 +124,20 @@ setup
 xr --mode plan --slug "../x" --self anthropic >/dev/null 2>&1; rc=$?
 check "path-like slug rejected" test "$rc" -eq 1
 
+# 12. --model sets the chosen reviewer's model
+setup
+xr --mode plan --slug demo --self openai --reviewer claude --model claude-opus-5-5 >/dev/null 2>&1
+check "--model passed to claude" grep -q '\[--model\] \[claude-opus-5-5\]' "$CALLS"
+setup; only cursor-agent
+xr --mode plan --slug demo --self openai --reviewer cursor --model gemini-4-neon-xhigh >/dev/null 2>&1
+check "--model passed to cursor-agent" grep -q '\[--model\] \[gemini-4-neon-xhigh\]' "$CALLS"
+check "cursor provider follows --model" grep -q 'provider: google' "$D/plan-audit.md"
+setup; only cursor-agent
+xr --mode plan --slug demo --self openai --reviewer cursor --model gpt-6.2-sol-high >/dev/null 2>&1; rc=$?
+check "same-provider --model rejected" test "$rc" -eq 1
+setup
+xr --mode plan --slug demo --self openai --all --model x >/dev/null 2>&1; rc=$?
+check "--model with --all rejected" test "$rc" -eq 1
+
 echo; echo "passed: $pass, failed: $fail"
 (( fail == 0 ))

@@ -4,7 +4,9 @@
 #
 # Usage:
 #   xreview.sh --mode plan|code --slug <task-slug> --self anthropic|openai|google
-#              [--reviewer auto|claude|codex|gemini|cursor] [--all] [--timeout SEC] [--base SHA]
+#              [--reviewer auto|claude|codex|gemini|cursor] [--model MODEL] [--all]
+#              [--timeout SEC] [--base SHA]
+#   --model sets the model of the single chosen reviewer (the one the user picked).
 #   xreview.sh --mode plan|code --slug <task-slug> --prepare-only
 #              (only git: base.sha, diff.patch, <mode>-prompt.md; for native subagents, e.g. Cursor)
 #
@@ -33,7 +35,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REF_DIR="$SCRIPT_DIR/../references"
 
-mode="" slug="" self="${XR_SELF:-}" reviewer="auto" all=0 prepare_only=0 base=""
+mode="" slug="" self="${XR_SELF:-}" reviewer="auto" model="" all=0 prepare_only=0 base=""
 timeout_s="${XR_TIMEOUT:-1200}"
 
 die() { echo "xreview: $*" >&2; exit "${2:-1}"; }
@@ -44,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --slug) slug="$2"; shift 2 ;;
     --self) self="$2"; shift 2 ;;
     --reviewer) reviewer="$2"; shift 2 ;;
+    --model) model="$2"; shift 2 ;;
     --all) all=1; shift ;;
     --timeout) timeout_s="$2"; shift 2 ;;
     --base) base="$2"; shift 2 ;;
@@ -59,6 +62,7 @@ if (( ! prepare_only )); then
   case "$self" in anthropic|openai|google) ;; *) die "--self must be anthropic, openai or google (your own provider)";; esac
 fi
 case "$reviewer" in auto|claude|codex|gemini|cursor) ;; *) die "unknown --reviewer: $reviewer";; esac
+[[ -z "$model" ]] || (( ! all )) || die "--model applies to one reviewer; don't combine it with --all"
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
 cd "$repo_root"
@@ -113,6 +117,13 @@ if (( prepare_only )); then
 fi
 
 provider_of() { case "$1" in claude) echo anthropic;; codex) echo openai;; gemini) echo google;; esac; }
+provider_of_model() {
+  case "$1" in
+    *claude*|*opus*|*sonnet*|*haiku*|*fable*) echo anthropic ;;
+    *gpt*|o[0-9]*|*codex*) echo openai ;;
+    *gemini*) echo google ;;
+  esac
+}
 cli_bin() { case "$1" in cursor) command -v cursor-agent || command -v agent || true;; *) command -v "$1" || true;; esac; }
 has() { [[ -n "$(cli_bin "$1")" ]]; }
 native_for() { case "$1" in anthropic) echo claude;; openai) echo codex;; google) echo gemini;; esac; }
@@ -136,7 +147,13 @@ pick_for_provider() {
 if [[ "$reviewer" != auto ]]; then
   if [[ "$reviewer" == cursor ]]; then
     has cursor || die "cursor-agent not installed" 2
-    targets+=("cursor:${others[0]}")
+    cp="${others[0]}"
+    if [[ -n "$model" ]]; then
+      cp="$(provider_of_model "$model")"
+      [[ -n "$cp" ]] || die "can't tell the provider of --model $model"
+      [[ "$cp" != "$self" ]] || die "--model $model is the same provider as --self $self"
+    fi
+    targets+=("cursor:$cp")
   else
     [[ "$(provider_of "$reviewer")" != "$self" ]] || die "$reviewer is the same provider as --self $self; pick another reviewer"
     has "$reviewer" || die "$reviewer CLI not installed" 2
@@ -149,6 +166,17 @@ else
 fi
 
 (( ${#targets[@]} > 0 )) || die "no reviewer from another provider found (install one of: claude, codex, gemini, cursor-agent)" 2
+
+if [[ -n "$model" ]]; then
+  case "${targets[0]}" in
+    claude:*) XR_CLAUDE_MODEL="$model" ;;
+    codex:*)  XR_CODEX_MODEL="$model" ;;
+    gemini:*) XR_GEMINI_MODEL="$model" ;;
+    cursor:anthropic) XR_CURSOR_MODEL_ANTHROPIC="$model" ;;
+    cursor:openai)    XR_CURSOR_MODEL_OPENAI="$model" ;;
+    cursor:google)    XR_CURSOR_MODEL_GOOGLE="$model" ;;
+  esac
+fi
 
 model_label() {
   local cli="${1%%:*}" p="${1##*:}"

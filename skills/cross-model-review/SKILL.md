@@ -26,6 +26,17 @@ All artifacts go to `cross-model-review/<slug>/` at the repo root. The folder is
 
 `scripts/xreview.sh` adds `/cross-model-review/` to `.git/info/exclude` on its first run, so none of these get committed. Don't `git add` them before that.
 
+## Phase 0: Choose the reviewer
+
+Ask the user once per task which reviewer model to use, before planning. Use the harness's question tool if it has one (Cursor `AskQuestion`, Claude Code `AskUserQuestion`); otherwise ask in plain text.
+
+- Offer only models from a provider other than yours, and only ones actually available here: your subagent model list in Cursor, or the installed CLIs (`claude`, `codex`, `gemini`, `cursor-agent`) elsewhere.
+- Mark a recommended default: **Claude Opus** (latest) when you aren't Claude; when you are Claude, the top GPT model (top Gemini if no GPT is available).
+- Also offer "two reviewers in parallel" (two other providers) for risky changes.
+- If the user doesn't answer or the session is non-interactive, use the default and say so.
+
+Write the choice into `plan.md` (`**Reviewer:** <model>`) and use it for both the plan audit and the code review.
+
 ## Phase 1: Plan mode (NO edits to project files)
 
 If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission-mode plan` / Shift+Tab, Codex `/plan`), use it. Otherwise stay read-only by discipline.
@@ -97,7 +108,7 @@ Claude Code subagents run only Claude models, and Codex subagents run only OpenA
    This records `base.sha`, keeps the workspace out of git, writes the filled-in prompt to `<mode>-prompt.md` and, in code mode, writes `diff.patch`.
 2. Note `git status --porcelain` so you can compare it after the review.
 3. Spawn a subagent (Task tool) whose prompt is the contents of `<mode>-prompt.md`:
-   - `model`: the flagship of a **different provider** from the models your subagent tool offers, highest-effort variant. If you are Claude, pick the top GPT or Gemini model. If you are GPT, pick the top Claude (Opus) or Gemini model.
+   - `model`: the reviewer chosen in Phase 0, at its highest-effort variant.
    - Use a read-only type (e.g. `readonly`/explore) when one is offered.
    - For risky changes, spawn two in parallel, one per other provider.
 4. Save each answer verbatim to `plan-audit.md` / `code-review.md` (`<file>.<model>.md` for two reviewers), with a first line naming the model.
@@ -108,15 +119,15 @@ Claude Code subagents run only Claude models, and Codex subagents run only OpenA
 ```bash
 SKILL_DIR=<directory containing this SKILL.md>
 # plan audit
-bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --self anthropic
+bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --self openai --reviewer claude --model opus
 # code review (diff from base.sha, incl. uncommitted + untracked files)
-bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self anthropic
+bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self openai --reviewer claude --model opus
 ```
 
 `--self` is your own provider: Claude → `anthropic`, GPT/Codex → `openai`, Gemini → `google`. The script picks the first installed CLI from a different provider (`codex`, `claude`, `gemini`, or `cursor-agent` with a non-self model). It runs that CLI read-only with the provider's flagship model and writes the result to `plan-audit.md` / `code-review.md`. It fails loudly if the reviewer modified the working tree.
 
 Flags:
-- `--reviewer codex|claude|gemini|cursor` picks a specific reviewer.
+- `--reviewer codex|claude|gemini|cursor` and `--model MODEL` pass the reviewer chosen in Phase 0. Without them the script picks the first installed other-provider CLI with its default flagship.
 - `--all` runs every available other provider in parallel and writes `plan-audit.<cli>.md` / `code-review.<cli>.md`. Use it for risky changes.
 - `--timeout SEC` sets the reviewer timeout.
 

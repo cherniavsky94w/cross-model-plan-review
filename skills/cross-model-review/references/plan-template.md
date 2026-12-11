@@ -1,7 +1,7 @@
 # <Task title>
 
 **Goal:** <one sentence>
-**Base commit:** <sha from `git rev-parse HEAD`>
+**Reviewer:** <model chosen in Phase 0>
 
 ## Scope
 - In: <...>
