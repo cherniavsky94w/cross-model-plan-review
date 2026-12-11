@@ -3,13 +3,14 @@
 An agent skill for non-trivial coding tasks. The agent plans the task in plan mode, splits the work into phases, and implements it phase by phase. A flagship model from a **different provider**, running as an independent read-only subagent with a fresh context, audits the plan before coding and reviews the final diff after it. The skill works in **Cursor**, **Claude Code** and **Codex**.
 
 ```
-Plan (read-only) → cross-model plan audit → execute phase by phase → cross-model code review → report
+(optional brainstorm) → plan (read-only) → cross-model plan audit → execute phase by phase → cross-model code review → report
 ```
 
 Different model families miss different things, so a reviewer from another provider catches more than a second pass by the same model.
 
 What the workflow adds on top of "ask another model":
 - **Reviewer choice.** The agent asks you which reviewer model to use. The default is Claude Opus, or the top GPT model when the main agent is Claude.
+- **Optional brainstorm.** The agent asks whether to brainstorm first. If you say yes, it asks a few clarifying questions, proposes 2–3 approaches with trade-offs, and records the chosen approach and rejected alternatives in the plan, so the reviewer can check whether a rejected option was simpler.
 - **Spec check.** Reviewers get your original request verbatim and the repo's own rules (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules`, …), so they check for drift from the request and don't flag what your conventions allow.
 - **Two reviewers with different roles** for risky changes: a *critic* (what breaks) and a *skeptic* (scope, over-engineering, simpler alternatives). Findings both reviewers report count as consensus.
 - **CTO triage.** The authoring agent accepts or rejects each finding with a reason, instead of applying everything.
@@ -61,7 +62,7 @@ curl https://cursor.com/install -fsS | bash && cursor-agent login   # any model 
 
 ## Use
 
-Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-plan-review to add rate limiting to the API". The agent also picks the skill up from its description. Before planning, it asks you which reviewer model to use. The default is Claude Opus, or the top GPT model when the main agent is Claude. Artifacts land in `cross-model-plan-review/<slug>/` at the repo root (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`). The script keeps that folder out of git through `.git/info/exclude`. The folder is named after the skill folder, so if you rename the skill, the workspace follows.
+Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-plan-review to add rate limiting to the API". The agent also picks the skill up from its description. Before planning, it asks you which reviewer model to use and whether to brainstorm the approach first. The default reviewer is Claude Opus, or the top GPT model when the main agent is Claude. Artifacts land in `cross-model-plan-review/<slug>/` at the repo root (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`). The script keeps that folder out of git through `.git/info/exclude`. The folder is named after the skill folder, so if you rename the skill, the workspace follows.
 
 You can also run the reviewer by hand:
 

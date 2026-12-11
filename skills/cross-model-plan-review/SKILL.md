@@ -7,7 +7,7 @@ description: Use when starting non-trivial features, refactors, migrations or bu
 
 One model plans and writes code; a flagship model from **another provider**, with a fresh context, audits the plan and reviews the diff. Different providers have different blind spots. That's why the reviewer comes from another provider.
 
-**Announce at start:** "Using cross-model-plan-review: plan → cross-model audit → phased execution → cross-model review."
+**Announce at start:** "Using cross-model-plan-review: (optional brainstorm) → plan → cross-model audit → phased execution → cross-model review."
 
 ## When to skip
 
@@ -28,25 +28,39 @@ All artifacts go to `cross-model-plan-review/<slug>/` at the repo root. The fold
 
 `scripts/xreview.sh` adds `/cross-model-plan-review/` to `.git/info/exclude` on its first run, so none of these get committed. Don't `git add` them before that.
 
-## Phase 0: Choose the reviewer
+## Phase 0: Choose the reviewer and whether to brainstorm
 
-Ask the user once per task which reviewer model to use, before planning. Use the harness's question tool if it has one (Cursor `AskQuestion`, Claude Code `AskUserQuestion`); otherwise ask in plain text.
+Ask the user once per task, before planning, in one round of questions: which reviewer model to use, and whether to brainstorm the approach first. Use the harness's question tool if it has one (Cursor `AskQuestion`, Claude Code `AskUserQuestion`); otherwise ask in plain text.
 
 - Offer only models from a provider other than yours, and only ones actually available here: your subagent model list in Cursor, or the installed CLIs (`claude`, `codex`, `gemini`, `cursor-agent`) elsewhere.
 - Mark a recommended default: **Claude Opus** (latest) when you aren't Claude; when you are Claude, the top GPT model (top Gemini if no GPT is available).
 - Also offer "two reviewers in parallel" (two other providers) for risky changes.
-- If the user doesn't answer or the session is non-interactive, use the default and say so.
+- Brainstorm: offer "yes" or "no, plan directly". Recommend "yes" when the request leaves the approach open (new feature, several plausible designs, unclear scope or UX) and "no" when there's one obvious way to do it (bug with a known cause, mechanical refactor, a spec that already fixes the design).
+- If the user doesn't answer or the session is non-interactive, use the reviewer default, skip the brainstorm, and say so.
 
-Write the choice into `plan.md` (`**Reviewer:** <model>`) and use it for both the plan audit and the code review.
+Write the choices into `plan.md` (`**Reviewer:** <model>`, `**Brainstorm:** yes|no`) and use the reviewer for both the plan audit and the code review.
+
+## Phase 0.5: Brainstorm (only if the user said yes)
+
+Read-only, like Phase 1. The goal is to agree on *what* to build and *which approach* before writing the plan.
+
+1. Read enough code to know what exists: related modules, patterns, recent commits.
+2. Ask clarifying questions one at a time, only where the answer changes the design (purpose, constraints, success criteria, what's out of scope). Prefer multiple-choice via the question tool. Stop when the remaining unknowns wouldn't change the plan; usually 1–4 questions.
+3. Propose 2–3 approaches with trade-offs (complexity, risk, reuse of existing code, what it rules out later). Lead with your recommendation and say why. Include the simplest viable option even if you don't recommend it.
+4. Let the user pick, or confirm your recommendation. Apply YAGNI: drop features the user didn't ask for.
+5. Record the outcome in `plan.md` → **Approach**: the chosen approach, the rejected alternatives with one-line reasons, and the answers to your questions (also add them to **Original request** as clarifications).
+
+Don't write the full design here; the plan is the design. Keep the brainstorm short.
 
 ## Phase 1: Plan mode (NO edits to project files)
 
-If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission-mode plan` / Shift+Tab, Codex `/plan`), use it for steps 1–2 and to draft the plan. Plan modes usually block writing files, so leave plan mode once the draft is ready and save it as `plan.md`. Writing files in the workspace folder and running `xreview.sh` are allowed before implementation; editing project files is not, until Phase 2 is done. Without a plan mode, stay read-only by discipline.
+If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission-mode plan` / Shift+Tab, Codex `/plan`), use it for the brainstorm, steps 1–2 and to draft the plan. Plan modes usually block writing files, so leave plan mode once the draft is ready and save it as `plan.md`. Writing files in the workspace folder and running `xreview.sh` are allowed before implementation; editing project files is not, until Phase 2 is done. Without a plan mode, stay read-only by discipline.
 
 1. Check `git status`. If the tree is dirty, ask whether to commit or stash first: the review diff starts from the current `HEAD`, which the script stores as `base.sha` on its first run in Phase 2.
 2. Read the relevant code, tests, and callers. Find the verification commands the repo actually uses (package.json scripts, Makefile, CI config).
 3. Write `plan.md` from `references/plan-template.md`. Key rules:
    - **Original request**: paste the user's request verbatim, including later clarifications. Reviewers check the plan and the code against it, not just against your plan.
+   - **Approach**: after a brainstorm, the chosen approach and rejected alternatives. Without one, write the approach in one line and "no brainstorm".
    - **Phases**: each phase is a self-contained deliverable with its own verification. Fold setup/docs into the phase that needs them. Split only where a reviewer could reject one phase and approve its neighbor. Usually 2–5 phases; one phase is fine for a small task.
    - Exact file paths, interfaces between phases, exact verification commands.
    - No placeholders ("handle edge cases", "add tests", "TBD").

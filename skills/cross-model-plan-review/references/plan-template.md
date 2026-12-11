@@ -2,9 +2,15 @@
 
 **Goal:** <one sentence>
 **Reviewer:** <model chosen in Phase 0>
+**Brainstorm:** <yes | no>
 
 ## Original request
 <the user's request, verbatim, plus later clarifications; reviewers check against this>
+
+## Approach
+- Chosen: <approach> — <why>
+- Rejected: <alternative> — <one-line reason>
+<without a brainstorm: one line with the approach, then "no brainstorm">
 
 ## Scope
 - In: <...>

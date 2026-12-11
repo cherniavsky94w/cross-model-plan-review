@@ -16,7 +16,7 @@ Do this:
    - Missing edge cases, error paths, concurrency/data-migration/back-compat issues, security holes.
    - Phases that aren't independently verifiable, are in the wrong order, or have mismatched interfaces.
    - Verification commands that don't exist or don't actually test the change.
-   - Unnecessary complexity, and simpler alternatives that reuse existing code.
+   - Unnecessary complexity, and simpler alternatives that reuse existing code. If the plan has an "Approach" section, check whether a rejected alternative is actually simpler or safer.
 3. Calibrate. BLOCKER means the plan will produce broken or wrong code if executed as written. Don't pad the list. "No blockers" is a valid answer.
 
 Output EXACTLY this format, concise, every item citing file:line or plan section:
