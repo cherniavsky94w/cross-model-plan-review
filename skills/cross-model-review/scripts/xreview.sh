@@ -4,8 +4,9 @@
 #
 # Usage:
 #   xreview.sh --mode plan|code --slug <task-slug> --self anthropic|openai|google
-#              [--reviewer auto|claude|codex|gemini|cursor] [--all] [--timeout SEC]
-#              [--base SHA] [--prepare-only]
+#              [--reviewer auto|claude|codex|gemini|cursor] [--all] [--timeout SEC] [--base SHA]
+#   xreview.sh --mode plan|code --slug <task-slug> --prepare-only
+#              (only git: base.sha, diff.patch, <mode>-prompt.md; for native subagents, e.g. Cursor)
 #
 # Workspace: <repo>/<skill-name>/<slug>/ (<skill-name> = this skill's folder name),
 #            kept out of git via .git/info/exclude.
@@ -47,14 +48,16 @@ while [[ $# -gt 0 ]]; do
     --timeout) timeout_s="$2"; shift 2 ;;
     --base) base="$2"; shift 2 ;;
     --prepare-only) prepare_only=1; shift ;;
-    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 
 [[ "$mode" == plan || "$mode" == code ]] || die "--mode must be plan or code"
 [[ "$slug" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "--slug is required: lowercase kebab-case task name"
-case "$self" in anthropic|openai|google) ;; *) die "--self must be anthropic, openai or google (your own provider)";; esac
+if (( ! prepare_only )); then
+  case "$self" in anthropic|openai|google) ;; *) die "--self must be anthropic, openai or google (your own provider)";; esac
+fi
 case "$reviewer" in auto|claude|codex|gemini|cursor) ;; *) die "unknown --reviewer: $reviewer";; esac
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"

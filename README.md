@@ -12,7 +12,7 @@ Different model families miss different things, so a reviewer from another provi
 
 | Main agent | Reviewer |
 |---|---|
-| Cursor (any model) | Native subagent with an explicit other-provider model. Falls back to the CLI script. |
+| Cursor (any model) | Native subagent with another provider's flagship model. No extra CLIs or API keys needed. |
 | Claude Code (Claude) | `codex exec` (GPT), then `gemini`, then `cursor-agent --model gpt-…` |
 | Codex (GPT) | `claude -p --model opus`, then `gemini`, then `cursor-agent --model claude-…` |
 
@@ -37,7 +37,7 @@ Claude Code can also install it as a plugin:
 /plugin install cross-model-review@cross-model-review
 ```
 
-You need at least one reviewer CLI from a provider other than your main agent's, installed and logged in:
+In Cursor nothing else is needed. For Claude Code and Codex you need at least one reviewer CLI from a provider other than your main agent's, installed and logged in:
 
 ```bash
 npm i -g @openai/codex && codex login            # GPT reviewer

@@ -107,7 +107,8 @@ check "tree mutation exits 4" test "$rc" -eq 4
 # 9. prepare-only writes prompt with placeholders filled, calls nothing
 setup
 echo z > z.txt
-xr --mode code --slug demo --self google --prepare-only >/dev/null 2>&1
+xr --mode code --slug demo --prepare-only >/dev/null 2>&1
+check "prepare-only works without --self" test -s "$D/code-prompt.md"
 check "prepare-only calls no CLI" test ! -s "$CALLS"
 check "prompt placeholders filled" bash -c "! grep -q '{{' '$D/code-prompt.md' && grep -q 'diff.patch' '$D/code-prompt.md'"
 
