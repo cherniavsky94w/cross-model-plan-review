@@ -20,13 +20,15 @@ All CLI reviewers run read-only. Claude uses `--permission-mode dontAsk` with a 
 
 ## Install
 
+Install with the [`skills`](https://skills.sh) CLI:
+
 ```bash
-git clone <this repo> ~/src/cross-model-review
-cd ~/src/cross-model-review
-./install.sh                          # symlink into ~/.cursor/skills, ~/.claude/skills, ~/.codex/skills
-./install.sh --only claude,cursor     # pick harnesses
-./install.sh --project ~/code/my-app  # repo-level: .cursor/skills, .claude/skills, .agents/skills
+npx skills add <owner>/<repo> -g -a cursor -a claude-code -a codex   # user-level
+npx skills add <owner>/<repo> -a cursor -a claude-code -a codex      # into the current project
+npx skills update                                                    # pull new versions
 ```
+
+Cursor and Codex read the skill from `~/.agents/skills` (or `.agents/skills` in a project). Claude Code gets a symlink in `~/.claude/skills`.
 
 Claude Code can also install it as a plugin:
 
@@ -46,13 +48,13 @@ curl https://cursor.com/install -fsS | bash && cursor-agent login   # any model 
 
 ## Use
 
-Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-review to add rate limiting to the API". The agent also picks the skill up from its description. Artifacts land in `.tmp/cross-model-review/<slug>/` (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`), which the script keeps out of git through `.git/info/exclude`.
+Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-review to add rate limiting to the API". The agent also picks the skill up from its description. Artifacts land in `cross-model-review/<slug>/` at the repo root (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`). The script keeps that folder out of git through `.git/info/exclude`. The folder is named after the skill folder, so if you rename the skill, the workspace follows.
 
 You can also run the reviewer by hand:
 
 ```bash
-skills/cross-model-review/scripts/xreview.sh --mode plan --dir .tmp/cross-model-review/my-task --self anthropic
-skills/cross-model-review/scripts/xreview.sh --mode code --dir .tmp/cross-model-review/my-task --self anthropic --all
+~/.agents/skills/cross-model-review/scripts/xreview.sh --mode plan --slug my-task --self anthropic
+~/.agents/skills/cross-model-review/scripts/xreview.sh --mode code --slug my-task --self anthropic --all
 ```
 
 ### Choosing models
@@ -80,7 +82,6 @@ skills/cross-model-review/
   references/plan-audit-prompt.md  # reviewer prompt: BLOCKER / SUGGESTION / QUESTION
   references/code-review-prompt.md # reviewer prompt: Critical / Important / Minor
   scripts/xreview.sh               # picks and runs the other-provider reviewer
-install.sh
 .claude-plugin/                    # Claude Code plugin + marketplace manifest
 tests/xreview.test.sh              # tests with stub CLIs: bash tests/xreview.test.sh
 ```

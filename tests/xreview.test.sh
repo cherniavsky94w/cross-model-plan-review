@@ -31,7 +31,7 @@ EOF
   REPO="$T/repo"; mkdir -p "$REPO"; cd "$REPO" || exit 1
   git init -q && git config user.email t@t && git config user.name t
   echo a > a.txt && git add . && git commit -qm init
-  D=".tmp/cross-model-review/demo"; mkdir -p "$D"; echo "# plan" > "$D/plan.md"
+  D="cross-model-review/demo"; mkdir -p "$D"; echo "# plan" > "$D/plan.md"
 }
 
 only() { # keep only the given stub CLIs on PATH
@@ -47,29 +47,30 @@ xr() { PATH="$BIN:/usr/bin:/bin" "$XR" "$@"; }
 
 # 1. anthropic caller -> codex picked, read-only sandbox, output written
 setup
-xr --mode plan --dir "$D" --self anthropic >/dev/null 2>"$T/err"
+xr --mode plan --slug demo --self anthropic >/dev/null 2>"$T/err"
 check "anthropic self picks codex" grep -q '^codex \[exec\] \[-s\] \[read-only\]' "$CALLS"
 check "plan-audit.md written with header" grep -q 'reviewer: codex' "$D/plan-audit.md"
 check "plan-audit.md has reviewer output" grep -q 'APPROVE from codex' "$D/plan-audit.md"
 check "base.sha recorded" test "$(cat "$D/base.sha")" = "$(git rev-parse HEAD)"
-check ".tmp excluded from git" grep -qxF '.tmp/' .git/info/exclude
+check "workspace excluded from git" grep -qxF '/cross-model-review/' .git/info/exclude
+check "workspace not in git status" test -z "$(git status --porcelain)"
 check "claude not called" bash -c "! grep -q '^claude' '$CALLS'"
 
 # 2. openai caller -> claude picked in dontAsk mode, no Edit tools
 setup
-xr --mode plan --dir "$D" --self openai >/dev/null 2>&1
+xr --mode plan --slug demo --self openai >/dev/null 2>&1
 check "openai self picks claude" grep -q '^claude \[-p\]' "$CALLS"
 check "claude uses dontAsk + disallows Edit" grep -q '\[dontAsk\].*\[--disallowedTools\] \[Edit,Write' "$CALLS"
 check "claude defaults to opus" grep -q '\[--model\] \[opus\]' "$CALLS"
 
 # 3. code mode diff includes committed, uncommitted and untracked changes
 setup
-xr --mode code --dir "$D" --self anthropic >/dev/null 2>"$T/err"; rc=$?
+xr --mode code --slug demo --self anthropic >/dev/null 2>"$T/err"; rc=$?
 check "code mode with no changes exits 1" test "$rc" -eq 1
 echo b > b.txt && git add b.txt && git commit -qm b
 echo changed > a.txt
 echo new > untracked.txt
-xr --mode code --dir "$D" --self anthropic >/dev/null 2>&1
+xr --mode code --slug demo --self anthropic >/dev/null 2>&1
 check "diff has committed file" grep -q 'b/b.txt' "$D/diff.patch"
 check "diff has uncommitted change" grep -q '+changed' "$D/diff.patch"
 check "diff has untracked file" grep -q 'b/untracked.txt' "$D/diff.patch"
@@ -77,38 +78,50 @@ check "code-review.md written" grep -q 'APPROVE' "$D/code-review.md"
 
 # 4. --all runs one reviewer per other provider
 setup
-xr --mode plan --dir "$D" --self anthropic --all >/dev/null 2>&1
+xr --mode plan --slug demo --self anthropic --all >/dev/null 2>&1
 check "--all writes codex review" test -s "$D/plan-audit.codex.md"
 check "--all writes gemini review" test -s "$D/plan-audit.gemini.md"
 check "gemini in plan approval mode" grep -q '^gemini \[--approval-mode\] \[plan\]' "$CALLS"
 
 # 5. fallback to cursor-agent with other-provider model
 setup; only cursor-agent claude
-xr --mode plan --dir "$D" --self anthropic >/dev/null 2>&1
+xr --mode plan --slug demo --self anthropic >/dev/null 2>&1
 check "cursor fallback uses openai model in ask mode" grep -q '^cursor-agent \[-p\] \[--mode\] \[ask\].*\[gpt-' "$CALLS"
 check "same-provider claude not used" bash -c "! grep -q '^claude' '$CALLS'"
 
 # 6. no reviewer available
 setup; only claude
-xr --mode plan --dir "$D" --self anthropic >/dev/null 2>&1; rc=$?
+xr --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
 check "no other-provider reviewer exits 2" test "$rc" -eq 2
 
 # 7. explicit same-provider reviewer rejected
 setup
-xr --mode plan --dir "$D" --self anthropic --reviewer claude >/dev/null 2>&1; rc=$?
+xr --mode plan --slug demo --self anthropic --reviewer claude >/dev/null 2>&1; rc=$?
 check "same-provider --reviewer rejected" test "$rc" -eq 1
 
 # 8. reviewer that mutates the tree is caught
 setup
-STUB_MUTATE=1 xr --mode plan --dir "$D" --self anthropic >/dev/null 2>&1; rc=$?
+STUB_MUTATE=1 xr --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
 check "tree mutation exits 4" test "$rc" -eq 4
 
 # 9. prepare-only writes prompt with placeholders filled, calls nothing
 setup
 echo z > z.txt
-xr --mode code --dir "$D" --self google --prepare-only >/dev/null 2>&1
+xr --mode code --slug demo --self google --prepare-only >/dev/null 2>&1
 check "prepare-only calls no CLI" test ! -s "$CALLS"
 check "prompt placeholders filled" bash -c "! grep -q '{{' '$D/code-prompt.md' && grep -q 'diff.patch' '$D/code-prompt.md'"
+
+# 10. workspace folder follows the skill folder name
+setup
+cp -R "$ROOT/skills/cross-model-review" "$T/my-review"
+mkdir -p my-review/demo && echo "# plan" > my-review/demo/plan.md
+PATH="$BIN:/usr/bin:/bin" "$T/my-review/scripts/xreview.sh" --mode plan --slug demo --self anthropic >/dev/null 2>&1
+check "renamed skill uses its own folder" test -s my-review/demo/plan-audit.md
+
+# 11. invalid slug rejected
+setup
+xr --mode plan --slug "../x" --self anthropic >/dev/null 2>&1; rc=$?
+check "path-like slug rejected" test "$rc" -eq 1
 
 echo; echo "passed: $pass, failed: $fail"
 (( fail == 0 ))

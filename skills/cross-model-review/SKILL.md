@@ -15,7 +15,7 @@ Skip the skill (just do the task) for one-file changes, typos, renames, config b
 
 ## Workspace
 
-All artifacts go to `.tmp/cross-model-review/<slug>/` (`<slug>` = short kebab-case task name):
+All artifacts go to `cross-model-review/<slug>/` at the repo root. The folder is named after this skill, and `<slug>` is a short lowercase kebab-case task name. Create it and write `plan.md` there in Phase 1.
 
 | File | Written by |
 |---|---|
@@ -24,13 +24,13 @@ All artifacts go to `.tmp/cross-model-review/<slug>/` (`<slug>` = short kebab-ca
 | `code-review.md` | reviewer (Phase 4) |
 | `base.sha` | `scripts/xreview.sh` on first run |
 
-`scripts/xreview.sh` adds `.tmp/` to `.git/info/exclude`, so none of these get committed.
+`scripts/xreview.sh` adds `/cross-model-review/` to `.git/info/exclude` on its first run, so none of these get committed. Don't `git add` them before that.
 
 ## Phase 1: Plan mode (NO edits to project files)
 
 If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission-mode plan` / Shift+Tab, Codex `/plan`), use it. Otherwise stay read-only by discipline.
 
-1. Record the base: `git rev-parse HEAD` (the script stores it in `base.sha`). If the tree is dirty, ask whether to commit/stash first, because the review diff starts from this commit.
+1. Check `git status`. If the tree is dirty, ask whether to commit or stash first: the review diff starts from the current `HEAD`, which the script stores as `base.sha` on its first run in Phase 2.
 2. Read the relevant code, tests, and callers. Find the verification commands the repo actually uses (package.json scripts, Makefile, CI config).
 3. Write `plan.md` from `references/plan-template.md`. Key rules:
    - **Phases**: each phase is a self-contained deliverable with its own verification. Fold setup/docs into the phase that needs them. Split only where a reviewer could reject one phase and approve its neighbor. Usually 2–5 phases; one phase is fine for a small task.
@@ -82,7 +82,7 @@ Know your own provider: Claude → `anthropic`, GPT/Codex → `openai`, Gemini �
 
 ### Option A: native subagent with model choice (preferred in Cursor)
 
-If your harness can spawn a subagent with an explicit model (e.g. Cursor's Task/subagent tool with a `model` parameter, or a custom subagent with `model:` frontmatter), spawn one with another provider's flagship model (highest-effort variant). Use a read-only/explore type when one is offered. Give it the prompt from `references/plan-audit-prompt.md` or `references/code-review-prompt.md` with the placeholders filled in. For code mode, first run `scripts/xreview.sh --mode code --prepare-only ...` to write `diff.patch`, and point the subagent at it.
+If your harness can spawn a subagent with an explicit model (e.g. Cursor's Task/subagent tool with a `model` parameter, or a custom subagent with `model:` frontmatter), spawn one with another provider's flagship model (highest-effort variant). Use a read-only/explore type when one is offered. Give it the prompt from `references/plan-audit-prompt.md` or `references/code-review-prompt.md` with the placeholders filled in. Run `xreview.sh` with `--prepare-only` first, in either mode. It records `base.sha`, excludes the workspace from git, writes the filled-in prompt to `<mode>-prompt.md` and, in code mode, writes `diff.patch`. Then pass that prompt to the subagent and save its answer as `plan-audit.md` / `code-review.md`.
 
 Claude Code subagents can only run Claude models, and Codex has no model-switching subagent. In those harnesses, use Option B.
 
@@ -91,9 +91,9 @@ Claude Code subagents can only run Claude models, and Codex has no model-switchi
 ```bash
 SKILL_DIR=<directory containing this SKILL.md>
 # plan audit
-"$SKILL_DIR/scripts/xreview.sh" --mode plan --self anthropic --dir .tmp/cross-model-review/<slug>
+bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --self anthropic
 # code review (diff from base.sha, incl. uncommitted + untracked files)
-"$SKILL_DIR/scripts/xreview.sh" --mode code --self anthropic --dir .tmp/cross-model-review/<slug>
+bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self anthropic
 ```
 
 The script picks the first installed CLI from a different provider (`codex`, `claude`, `gemini`, or `cursor-agent` with a non-self model). It runs that CLI read-only with the provider's flagship model and writes the result to `plan-audit.md` / `code-review.md`. It fails loudly if the reviewer modified the working tree. Flags: `--reviewer codex|claude|gemini|cursor`, `--all` (every available other provider in parallel, written to `plan-audit.<cli>.md` / `code-review.<cli>.md`; use it for risky changes), `--timeout SEC`. Exit codes: 2 = no reviewer available, 3 = reviewer failed (see `*.log` next to the output; usually auth), 4 = reviewer touched the working tree (inspect `git status` before continuing). Models can be overridden via env (`XR_CLAUDE_MODEL`, `XR_CODEX_MODEL`, `XR_GEMINI_MODEL`, `XR_CURSOR_MODEL_*`); see the script header.

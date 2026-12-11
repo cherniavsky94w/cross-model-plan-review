@@ -3,10 +3,12 @@
 # from a different provider than the calling agent.
 #
 # Usage:
-#   xreview.sh --mode plan|code --dir .tmp/cross-model-review/<slug> --self anthropic|openai|google
+#   xreview.sh --mode plan|code --slug <task-slug> --self anthropic|openai|google
 #              [--reviewer auto|claude|codex|gemini|cursor] [--all] [--timeout SEC]
 #              [--base SHA] [--prepare-only]
 #
+# Workspace: <repo>/<skill-name>/<slug>/ (<skill-name> = this skill's folder name),
+#            kept out of git via .git/info/exclude.
 # Inputs:  <dir>/plan.md (both modes)
 # Outputs: <dir>/plan-audit.md or <dir>/code-review.md
 #          (with --all: <dir>/plan-audit.<reviewer>.md, one per reviewer)
@@ -30,7 +32,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REF_DIR="$SCRIPT_DIR/../references"
 
-mode="" dir="" self="${XR_SELF:-}" reviewer="auto" all=0 prepare_only=0 base=""
+mode="" slug="" self="${XR_SELF:-}" reviewer="auto" all=0 prepare_only=0 base=""
 timeout_s="${XR_TIMEOUT:-1200}"
 
 die() { echo "xreview: $*" >&2; exit "${2:-1}"; }
@@ -38,33 +40,34 @@ die() { echo "xreview: $*" >&2; exit "${2:-1}"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --mode) mode="$2"; shift 2 ;;
-    --dir) dir="$2"; shift 2 ;;
+    --slug) slug="$2"; shift 2 ;;
     --self) self="$2"; shift 2 ;;
     --reviewer) reviewer="$2"; shift 2 ;;
     --all) all=1; shift ;;
     --timeout) timeout_s="$2"; shift 2 ;;
     --base) base="$2"; shift 2 ;;
     --prepare-only) prepare_only=1; shift ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 
 [[ "$mode" == plan || "$mode" == code ]] || die "--mode must be plan or code"
-[[ -n "$dir" ]] || die "--dir is required"
+[[ "$slug" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || die "--slug is required: lowercase kebab-case task name"
 case "$self" in anthropic|openai|google) ;; *) die "--self must be anthropic, openai or google (your own provider)";; esac
 case "$reviewer" in auto|claude|codex|gemini|cursor) ;; *) die "unknown --reviewer: $reviewer";; esac
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
 cd "$repo_root"
+SKILL_NAME="$(basename "$(dirname "$SCRIPT_DIR")")"
+dir="$repo_root/$SKILL_NAME/$slug"
 mkdir -p "$dir"
-dir="$(cd "$dir" && pwd)"
 plan_file="$dir/plan.md"
 [[ -f "$plan_file" ]] || die "plan not found: $plan_file"
 
 exclude_file="$(git rev-parse --git-path info/exclude)"
 mkdir -p "$(dirname "$exclude_file")"
-grep -qxF '.tmp/' "$exclude_file" 2>/dev/null || echo '.tmp/' >> "$exclude_file"
+grep -qxF "/$SKILL_NAME/" "$exclude_file" 2>/dev/null || echo "/$SKILL_NAME/" >> "$exclude_file"
 
 if [[ -n "$base" ]]; then
   git rev-parse --verify -q "$base^{commit}" >/dev/null || die "invalid --base: $base"
