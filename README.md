@@ -48,18 +48,19 @@ curl https://cursor.com/install -fsS | bash && cursor-agent login   # any model 
 
 ## Use
 
-Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-review to add rate limiting to the API". The agent also picks the skill up from its description. Artifacts land in `cross-model-review/<slug>/` at the repo root (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`). The script keeps that folder out of git through `.git/info/exclude`. The folder is named after the skill folder, so if you rename the skill, the workspace follows.
+Ask the agent for a non-trivial change and mention the skill, for example "use cross-model-review to add rate limiting to the API". The agent also picks the skill up from its description. Before planning, it asks you which reviewer model to use. The default is Claude Opus, or the top GPT model when the main agent is Claude. Artifacts land in `cross-model-review/<slug>/` at the repo root (`plan.md`, `plan-audit.md`, `diff.patch`, `code-review.md`). The script keeps that folder out of git through `.git/info/exclude`. The folder is named after the skill folder, so if you rename the skill, the workspace follows.
 
 You can also run the reviewer by hand:
 
 ```bash
-~/.agents/skills/cross-model-review/scripts/xreview.sh --mode plan --slug my-task --self anthropic
+~/.agents/skills/cross-model-review/scripts/xreview.sh --mode plan --slug my-task --self openai --reviewer claude --model opus
 ~/.agents/skills/cross-model-review/scripts/xreview.sh --mode code --slug my-task --self anthropic --all
+~/.agents/skills/cross-model-review/scripts/xreview.sh --help
 ```
 
 ### Choosing models
 
-Each reviewer defaults to its provider's flagship model at high effort. Override with env vars:
+Pass the reviewer model with `--model` (its provider must differ from `--self`). Without it, each reviewer uses its provider's flagship model at high effort, which env vars can override:
 
 | Variable | Default |
 |---|---|

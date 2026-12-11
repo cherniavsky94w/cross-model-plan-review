@@ -15,6 +15,8 @@ Skip the skill (just do the task) for one-file changes, typos, renames, config b
 
 ## Workspace
 
+`SKILL_DIR` below means the directory containing this `SKILL.md`; the scripts live in `$SKILL_DIR/scripts/`.
+
 All artifacts go to `cross-model-review/<slug>/` at the repo root. The folder is named after this skill, and `<slug>` is a short lowercase kebab-case task name. Create it and write `plan.md` there in Phase 1.
 
 | File | Written by |
@@ -39,7 +41,7 @@ Write the choice into `plan.md` (`**Reviewer:** <model>`) and use it for both th
 
 ## Phase 1: Plan mode (NO edits to project files)
 
-If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission-mode plan` / Shift+Tab, Codex `/plan`), use it. Otherwise stay read-only by discipline.
+If the harness has a real plan mode (Cursor Plan mode, Claude Code `--permission-mode plan` / Shift+Tab, Codex `/plan`), use it for steps 1–2 and to draft the plan. Plan modes usually block writing files, so leave plan mode once the draft is ready and save it as `plan.md`. Writing files in the workspace folder and running `xreview.sh` are allowed before implementation; editing project files is not, until Phase 2 is done. Without a plan mode, stay read-only by discipline.
 
 1. Check `git status`. If the tree is dirty, ask whether to commit or stash first: the review diff starts from the current `HEAD`, which the script stores as `base.sha` on its first run in Phase 2.
 2. Read the relevant code, tests, and callers. Find the verification commands the repo actually uses (package.json scripts, Makefile, CI config).
@@ -106,34 +108,40 @@ Claude Code subagents run only Claude models, and Codex subagents run only OpenA
    bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --prepare-only   # or --mode code
    ```
    This records `base.sha`, keeps the workspace out of git, writes the filled-in prompt to `<mode>-prompt.md` and, in code mode, writes `diff.patch`.
-2. Note `git status --porcelain` so you can compare it after the review.
+2. Record the tree state: `bash "$SKILL_DIR/scripts/xreview.sh" --slug <slug> --tree-state`. It hashes HEAD, the index, the working tree, untracked file contents and the review inputs.
 3. Spawn a subagent (Task tool) whose prompt is the contents of `<mode>-prompt.md`:
    - `model`: the reviewer chosen in Phase 0, at its highest-effort variant.
-   - Use a read-only type (e.g. `readonly`/explore) when one is offered.
+   - Use a read-only subagent type (e.g. `readonly` / explore). If none is offered, keep the prompt's read-only rules and rely on step 5.
    - For risky changes, spawn two in parallel, one per other provider.
-4. Save each answer verbatim to `plan-audit.md` / `code-review.md` (`<file>.<model>.md` for two reviewers), with a first line naming the model.
-5. Re-check `git status --porcelain`. If the reviewer changed anything, stop and tell the user.
+4. Save each answer verbatim to `plan-audit.md` / `code-review.md` (for two reviewers: `plan-audit.<provider>.md`, e.g. `plan-audit.openai.md`). Make the first line name the model that actually ran, as shown by the subagent, not just the one you requested.
+5. Run `--tree-state` again. If the hash changed, stop, show the user `git status` / `git diff`, and don't continue until they decide.
 
 ### Claude Code and Codex: CLI of another provider
 
 ```bash
-SKILL_DIR=<directory containing this SKILL.md>
 # plan audit
-bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --self openai --reviewer claude --model opus
+bash "$SKILL_DIR/scripts/xreview.sh" --mode plan --slug <slug> --self <your-provider> --reviewer <cli> --model <model>
 # code review (diff from base.sha, incl. uncommitted + untracked files)
-bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self openai --reviewer claude --model opus
+bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self <your-provider> --reviewer <cli> --model <model>
+# e.g. in Codex with the default reviewer: --self openai --reviewer claude --model opus
 ```
 
-`--self` is your own provider: Claude → `anthropic`, GPT/Codex → `openai`, Gemini → `google`. The script picks the first installed CLI from a different provider (`codex`, `claude`, `gemini`, or `cursor-agent` with a non-self model). It runs that CLI read-only with the provider's flagship model and writes the result to `plan-audit.md` / `code-review.md`. It fails loudly if the reviewer modified the working tree.
+`--self` is your own provider: Claude → `anthropic`, GPT/Codex → `openai`, Gemini → `google`. The script runs the reviewer read-only and writes the result to `plan-audit.md` / `code-review.md`:
+- Claude gets only the `Read`, `Glob` and `Grep` tools in `--restricted` mode, with no MCP servers and no project settings.
+- Codex runs with `-s read-only`.
+- Gemini runs in headless default mode and gets the plan and diff on stdin, since its file tools skip git-ignored paths.
+- `cursor-agent` runs with `--mode ask`.
+
+It fails loudly if the reviewer modified the working tree.
 
 Flags:
-- `--reviewer codex|claude|gemini|cursor` and `--model MODEL` pass the reviewer chosen in Phase 0. Without them the script picks the first installed other-provider CLI with its default flagship.
-- `--all` runs every available other provider in parallel and writes `plan-audit.<cli>.md` / `code-review.<cli>.md`. Use it for risky changes.
+- `--reviewer codex|claude|gemini|cursor` and `--model MODEL` pass the reviewer chosen in Phase 0. The model's provider must differ from `--self`. Without them the script picks the first installed native CLI of another provider, then `cursor-agent`, each with its default flagship.
+- `--all` runs one reviewer per other provider in parallel and writes `plan-audit.<provider>.md` / `code-review.<provider>.md`. Use it for risky changes.
 - `--timeout SEC` sets the reviewer timeout.
 
 Exit codes:
 - `2`: no reviewer available.
-- `3`: the reviewer failed. See the `*.log` next to the output; usually it's auth.
+- `3`: at least one reviewer failed; the review is incomplete. See the `*.log` next to the output; usually it's auth. Successful reviews are still written and printed.
 - `4`: the reviewer touched the working tree. Inspect `git status` before continuing.
 
 Models can be overridden via env (`XR_CLAUDE_MODEL`, `XR_CODEX_MODEL`, `XR_GEMINI_MODEL`, `XR_CURSOR_MODEL_*`); see the script header.
@@ -142,7 +150,7 @@ Reviews take minutes. Run the script in the foreground with a long timeout, or i
 
 ### No other-provider reviewer
 
-If no other-provider reviewer is available, **say so explicitly**. Then fall back to a fresh-context same-provider subagent with the same prompt, and label the review "same-provider (degraded)". Never silently skip the review.
+If no other-provider reviewer is available, **say so explicitly**. Then run `xreview.sh --prepare-only` and give `<mode>-prompt.md` to a fresh-context same-provider subagent. Label the review "same-provider (degraded)". Never silently skip the review.
 
 ## Red flags
 
