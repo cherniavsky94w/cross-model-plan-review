@@ -26,7 +26,7 @@ What the workflow adds on top of "ask another model":
 All CLI reviewers run read-only:
 - Claude gets only `Read`, `Glob` and `Grep` in `--restricted` mode, with no MCP servers. This needs a recent Claude Code; tested with 2.1.341.
 - Codex runs with `-s read-only --ignore-user-config --ignore-rules`.
-- Gemini runs headless with a deny policy for write, shell and web tools, and with no extensions or MCP servers.
+- Gemini runs headless with a deny policy for write, shell and web tools, and with no extensions or MCP servers. It refuses folders you never trusted in Gemini; trust the repo once in interactive `gemini`, or opt in with `XR_GEMINI_SKIP_TRUST=1` (this also loads the repo's `.gemini` settings).
 - `cursor-agent` runs with `--mode ask`.
 
 The script also hashes HEAD, the index, the working tree, untracked files, local git config and the review inputs before and after the review. It fails with exit code 4 if anything changed.
@@ -80,6 +80,7 @@ Pass the reviewer model with `--model` (its provider must differ from `--self`).
 | `XR_CLAUDE_MODEL` / `XR_CLAUDE_EFFORT` | `opus` / `high` |
 | `XR_CODEX_MODEL` / `XR_CODEX_EFFORT` | Codex default / `high` |
 | `XR_GEMINI_MODEL` | Gemini CLI default |
+| `XR_GEMINI_SKIP_TRUST` | `0` (set `1` to pass `--skip-trust`) |
 | `XR_CURSOR_MODEL_OPENAI` | `gpt-6.2-sol-high` |
 | `XR_CURSOR_MODEL_ANTHROPIC` | `claude-opus-5-5-high` |
 | `XR_CURSOR_MODEL_GOOGLE` | `gemini-4-neon-high` |

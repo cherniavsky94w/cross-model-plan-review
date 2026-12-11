@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 XR="$ROOT/skills/cross-model-plan-review/scripts/xreview.sh"
 pass=0 fail=0
 TMPDIRS=()
-trap 'rm -rf "${TMPDIRS[@]}"' EXIT
+trap 'rm -rf ${TMPDIRS[@]+"${TMPDIRS[@]}"}' EXIT
 
 check() {
   local name="$1"; shift
@@ -16,6 +16,7 @@ check() {
 # Stub CLI env knobs:
 #   STUB_MUTATE=<file>     append to <file> (relative to cwd) during the review
 #   STUB_FAIL=<cli>        that CLI exits 1 without output
+#   STUB_RC=<cli>:<code>   that CLI exits <code> without output
 #   STUB_SLEEP=<sec>       ignore TERM, spawn a child that sleeps <sec>, wait for it
 setup() {
   T="$(mktemp -d)"; TMPDIRS+=("$T")
@@ -30,6 +31,7 @@ printf '%s\n' "$line" >> "$CALLS"
 [[ "$name" == gemini ]] && cat > "$CALLS.gemini.stdin"
 [[ -n "${STUB_MUTATE:-}" ]] && echo x >> "$STUB_MUTATE"
 [[ "${STUB_FAIL:-}" == "$name" ]] && exit 1
+[[ -n "${STUB_RC:-}" && "${STUB_RC%%:*}" == "$name" ]] && exit "${STUB_RC##*:}"
 if [[ -n "${STUB_SLEEP:-}" ]]; then
   trap '' TERM
   sleep "$STUB_SLEEP" & echo $! > "$CALLS.child"; wait
@@ -288,6 +290,46 @@ kill -TERM "$xpid"; wait "$xpid"; rc=$?
 sleep 0.5
 check "interrupted run exits 130" test "$rc" -eq 130
 check "reviewer child killed on interrupt" bash -c "! kill -0 \$(cat '$CALLS.child') 2>/dev/null"
+
+# 27. user diff config (external diff, textconv) doesn't leak into diff.patch or tree state
+setup
+echo b >> a.txt
+git config diff.external false
+xr --mode code --slug demo --self anthropic >/dev/null 2>&1; rc=$?
+check "external diff ignored: exits 0" test "$rc" -eq 0
+check "external diff ignored: real patch" grep -q '^+b' "$D/diff.patch"
+s1="$(xr --slug demo --tree-state)"; s2="$(xr --slug demo --tree-state)"
+check "tree state stable with external diff" test "$s1" = "$s2"
+
+# 28. Gemini untrusted-folder exit explains the fix; --skip-trust is opt-in
+setup
+STUB_RC=gemini:55 xr --mode plan --slug demo --self openai --reviewer gemini >/dev/null 2>"$T/err"; rc=$?
+check "gemini exit 55 exits 3" test "$rc" -eq 3
+check "gemini exit 55 explains trust" grep -q 'XR_GEMINI_SKIP_TRUST' "$T/err"
+check "gemini no --skip-trust by default" bash -c "! grep -q 'skip-trust' '$CALLS'"
+: > "$CALLS"
+XR_GEMINI_SKIP_TRUST=1 xr --mode plan --slug demo --self openai --reviewer gemini >/dev/null 2>&1
+check "gemini --skip-trust opt-in" grep -q '\[--skip-trust\]' "$CALLS"
+
+# 29. without timeout(1), the watchdog enforces the deadline and leaves no sleeper behind
+setup
+NOTO="$T/notimeout"; mkdir -p "$NOTO"
+for f in /usr/bin/* /bin/*; do
+  n="$(basename "$f")"
+  [[ "$n" == timeout || "$n" == gtimeout || -e "$NOTO/$n" ]] || ln -s "$f" "$NOTO/$n"
+done
+XR_TIMEOUT=4242 PATH="$BIN:$NOTO" "$XR" --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
+check "no-timeout fallback run exits 0" test "$rc" -eq 0
+check "no-timeout fallback leaves no sleeper" bash -c "! pgrep -fx 'sleep 4242' >/dev/null"
+start=$SECONDS
+STUB_SLEEP=60 XR_TIMEOUT=1 XR_KILL_GRACE=1 PATH="$BIN:$NOTO" "$XR" --mode plan --slug demo --self anthropic >/dev/null 2>&1; rc=$?
+check "no-timeout fallback times out with exit 3" test "$rc" -eq 3
+check "no-timeout fallback enforced quickly" test $((SECONDS - start)) -lt 15
+
+# 30. invalid --base names the bad ref
+setup
+xr --mode plan --slug demo --self anthropic --base nope123 >/dev/null 2>"$T/err"
+check "invalid --base names the ref" grep -q 'invalid --base: nope123' "$T/err"
 
 echo; echo "passed: $pass, failed: $fail"
 (( fail == 0 ))

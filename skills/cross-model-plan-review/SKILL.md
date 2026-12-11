@@ -138,7 +138,7 @@ Claude Code subagents run only Claude models, and Codex subagents run only OpenA
    - Use a read-only subagent type (e.g. `readonly` / explore). If none is offered, keep the prompt's read-only rules and rely on step 5.
    - For risky changes, spawn two in parallel, one per other provider: the first with `<mode>-prompt.critic.md`, the second with `<mode>-prompt.skeptic.md`.
 4. Save each answer verbatim to `plan-audit.md` / `code-review.md` (for two reviewers: `plan-audit.<provider>.md`, e.g. `plan-audit.openai.md`). Make the first line name the model that actually ran, as shown by the subagent, not just the one you requested.
-5. Run `--tree-state` again. If the hash changed, stop, show the user `git status` / `git diff`, and don't continue until they decide.
+5. Run the same `--slug <slug> --tree-state` command again. If the hash changed, stop, show the user `git status` / `git diff`, and don't continue until they decide.
 
 ### Claude Code and Codex: CLI of another provider
 
@@ -153,7 +153,7 @@ bash "$SKILL_DIR/scripts/xreview.sh" --mode code --slug <slug> --self <your-prov
 `--self` is your own provider: Claude → `anthropic`, GPT/Codex → `openai`, Gemini → `google`. The script runs the reviewer read-only and writes the result to `plan-audit.md` / `code-review.md`:
 - Claude gets only the `Read`, `Glob` and `Grep` tools in `--restricted` mode, with no MCP servers and no project settings.
 - Codex runs with `-s read-only --ignore-user-config --ignore-rules`.
-- Gemini runs in headless default mode, with a deny policy for every write/shell/web tool, no extensions and no MCP servers. It gets the plan and diff on stdin, since its file tools skip git-ignored paths.
+- Gemini runs in headless default mode, with a deny policy for every write/shell/web tool, no extensions and no MCP servers. It gets the plan and diff on stdin, since its file tools skip git-ignored paths. If it fails with exit 55 (untrusted folder), ask the user to trust the repo once in interactive `gemini`, or to allow `XR_GEMINI_SKIP_TRUST=1`.
 - `cursor-agent` runs with `--mode ask`.
 
 It fails loudly if the reviewer modified the working tree. On stdout it prints one line per review: the file path and its JSON summary (`no-summary` if the reviewer skipped it).

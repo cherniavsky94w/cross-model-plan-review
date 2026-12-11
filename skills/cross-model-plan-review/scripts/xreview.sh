@@ -28,7 +28,7 @@
 # Model overrides (defaults = provider flagship at high effort):
 #   XR_CLAUDE_MODEL=opus        XR_CLAUDE_EFFORT=high
 #   XR_CODEX_MODEL=<codex default>  XR_CODEX_EFFORT=high
-#   XR_GEMINI_MODEL=<gemini default>
+#   XR_GEMINI_MODEL=<gemini default>  XR_GEMINI_SKIP_TRUST=1 (opt-in; loads repo .gemini settings)
 #   XR_CURSOR_MODEL_ANTHROPIC=claude-opus-5-5-high
 #   XR_CURSOR_MODEL_OPENAI=gpt-6.2-sol-high
 #   XR_CURSOR_MODEL_GOOGLE=gemini-4-neon-high
@@ -81,8 +81,8 @@ tree_state() {
   {
     git rev-parse -q --verify HEAD || echo "no-head"
     git symbolic-ref -q HEAD || echo "detached"
-    git diff --cached --binary
-    git diff --binary
+    git diff --cached --binary --no-ext-diff --no-textconv --no-color
+    git diff --binary --no-ext-diff --no-textconv --no-color
     git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do hash_file "$f"; done
     hash_file "$git_dir/config"
     hash_file "$git_dir/info/exclude"
@@ -132,7 +132,8 @@ rm -f "$dir/$name.md" "$dir/$name".*.md "$dir/$name.md.log" "$dir/$name".*.md.lo
 
 resolve_commit() { git rev-parse -q --verify "$1^{commit}" 2>/dev/null; }
 if [[ -n "$base" ]]; then
-  base="$(resolve_commit "$base")" || die "invalid --base"
+  base_arg="$base"
+  base="$(resolve_commit "$base_arg")" || die "invalid --base: $base_arg"
   echo "$base" | publish "$dir/base.sha"
 elif [[ -f "$dir/base.sha" && ! -L "$dir/base.sha" ]]; then
   stored="$(tr -d '[:space:]' < "$dir/base.sha")"
@@ -147,11 +148,11 @@ if [[ "$mode" == code ]]; then
   untracked="$(mktemp)"
   git ls-files --others --exclude-standard -z > "$untracked" || die "failed to list untracked files"
   build_diff() {
-    git diff --binary "$base" -- || die "git diff failed"
+    git diff --binary --no-ext-diff --no-textconv --no-color "$base" -- || die "git diff failed"
     local f rc
     while IFS= read -r -d '' f; do
       [[ -e "$f" || -L "$f" ]] || die "untracked file vanished while diffing: $f"
-      rc=0; git diff --binary --no-index -- /dev/null "$f" || rc=$?
+      rc=0; git diff --binary --no-ext-diff --no-textconv --no-color --no-index -- /dev/null "$f" || rc=$?
       (( rc <= 1 )) || die "failed to diff untracked file: $f"
     done < "$untracked"
   }
@@ -294,9 +295,16 @@ else timeout_bin=""; fi
 with_deadline() {
   if [[ -n "$timeout_bin" ]]; then "$timeout_bin" -k "$grace_s" "$timeout_s" "$@"; return; fi
   "$@" <&0 & local pid=$!
-  ( sleep "$timeout_s"; kill -TERM "$pid" 2>/dev/null; sleep "$grace_s"; kill -KILL "$pid" 2>/dev/null ) & local watchdog=$!
+  (
+    sp=""
+    trap '[[ -n "$sp" ]] && kill "$sp" 2>/dev/null; exit 0' TERM
+    sleep "$timeout_s" & sp=$!
+    wait "$sp"; kill -TERM "$pid" 2>/dev/null
+    sleep "$grace_s" & sp=$!; wait "$sp"; kill -KILL "$pid" 2>/dev/null
+  ) & local watchdog=$!
   local rc=0; wait "$pid" || rc=$?
   kill "$watchdog" 2>/dev/null || true
+  wait "$watchdog" 2>/dev/null || true
   return "$rc"
 }
 
@@ -335,6 +343,7 @@ run_reviewer() {
       cmd=("$bin" --approval-mode default --policy "$REF_DIR/gemini-readonly-policy.toml"
            --extensions none --allowed-mcp-server-names __none__ -o text)
       [[ -n "${XR_GEMINI_MODEL:-}" ]] && cmd+=(-m "$XR_GEMINI_MODEL")
+      [[ "${XR_GEMINI_SKIP_TRUST:-0}" == 1 ]] && cmd+=(--skip-trust)
       cmd+=(-p "$prompt") ;;
     cursor)
       cmd=("$bin" -p --mode ask --trust --output-format text --model "$(cursor_model "$p")" "$prompt") ;;
@@ -350,6 +359,9 @@ run_reviewer() {
   if (( rc != 0 )) || [[ ! -s "$raw" ]]; then
     { cat "$log"; [[ -f "$raw" ]] && cat "$raw"; } | publish "$out.log"
     echo "xreview: $cli ($p) failed with exit $rc; see $out.log" >&2
+    if [[ "$cli" == gemini && $rc -eq 55 ]]; then
+      echo "xreview: Gemini refuses untrusted folders; trust $repo_root once in interactive gemini, or set XR_GEMINI_SKIP_TRUST=1 (this also loads the repo's .gemini settings)" >&2
+    fi
     return 3
   fi
   {
@@ -369,10 +381,12 @@ descendants() {
 # shellcheck disable=SC2329  # invoked via trap
 stop_reviewers() {
   local pid tree=()
-  for pid in "${pids[@]}"; do tree+=("$pid"); while IFS= read -r c; do tree+=("$c"); done < <(descendants "$pid"); done
-  kill -TERM "${tree[@]}" 2>/dev/null || true
-  sleep "$grace_s"
-  kill -KILL "${tree[@]}" 2>/dev/null || true
+  for pid in ${pids[@]+"${pids[@]}"}; do tree+=("$pid"); while IFS= read -r c; do tree+=("$c"); done < <(descendants "$pid"); done
+  if (( ${#tree[@]} )); then
+    kill -TERM "${tree[@]}" 2>/dev/null || true
+    sleep "$grace_s"
+    kill -KILL "${tree[@]}" 2>/dev/null || true
+  fi
   rm -rf "$run_dir"
   exit 130
 }
